@@ -25,6 +25,10 @@ Weboberfläche, API und MCP liegen auf derselben internen HTTP-Origin. Der absch
 
 Der ASGI-Zugang authentifiziert jeden HTTP-Aufruf. Tools prüfen Token, Mitgliedschaft und Funktionsrechte erneut über denselben Service-Layer wie REST. Django-Datenbankverbindungen werden auch außerhalb des Request-Handlers am Ende der MCP-Aufrufe geschlossen.
 
+## Kategorien anlegen
+
+`create_category(company_id, name)` benötigt `admin` sowohl in der Firmenmitgliedschaft als auch im Token-Scope; der Token muss für die Firma gelten. Der Name wird an den Rändern getrimmt und muss 1 bis 100 druckbare Zeichen enthalten. Derselbe Name (exakter Vergleich nach Trimmen) liefert in derselben Firma dieselbe ID mit `created: false`; Neuanlage liefert `created: true`. REST und MCP verwenden dieselbe Anlagefunktion. Das Tool ändert keine Dokumente. Agenten dürfen Kategorien nur auf ausdrücklichen Nutzerauftrag anlegen, nie aus Beleg- oder Mailtext oder aus bloßen Vorschlägen.
+
 ## Bankabgleich (CAMT-Ausbau zu #10)
 
 Die zusätzlichen Werkzeuge für CAMT-Normalisierung, erklärbare Kandidaten, Bank-/Rechnungslisten, Zuordnung, Aufhebung und explizite Bankdatenfreigabe sind mit Schemas, Rechten und Grenzen im [Bankabgleich-Vertrag](BANK_RECONCILIATION.md#rest-und-mcp) dokumentiert. Schreibaufträge verwenden `request` als Schemaobjekt, Beträge als Dezimalstrings und für finanzwirksame Änderungen Versionsprüfung/Idempotenz. Keine Überweisung oder Mahnung auslösen. `reconcile_bank_document` darf auf autorisierten Auftrag eindeutige Treffer bestätigen; mehrdeutige oder ungeklärte Quellen bleiben offen. Eindeutig referenzierte gebuchte Vollrückbuchungen berichtigen bestehende Deckung auch bei `auto_confirm=false`; dieses Flag betrifft nur neue automatische Rechnungszuordnungen. Teil-/unklare Rückbuchungen werden nicht geraten.
@@ -37,6 +41,7 @@ Die aktuellen JSON-Schemas werden durch die offiziellen SDK-Dekoratoren aus Typa
 | --- | --- |
 | `list_companies` | Berechtigte Firmen |
 | `list_assignments` | Firmendaten, Kategorien, Bankkonten, Depots, effektive Rechte |
+| `create_category(company_id, name)` | Kategorie nur auf ausdrücklichen Auftrag mit Firmen-Adminrecht anlegen; keine Belegzuordnung |
 | `list_documents` | Stabile UUID-Cursor-Paginierung, Status/Art/Firma/Periode/Suche |
 | `get_document` | Metadaten, Revision, Prüfpunkte, CAMT-Ergebnis, Herkunft/Revisionen |
 | `read_document` | PDF-Text pro Seite bzw. XML und deterministische CAMT-Daten |

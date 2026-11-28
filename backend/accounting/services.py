@@ -130,6 +130,16 @@ def known_assignments(actor, company_id):
     }
 
 
+def create_category(actor, company_id, name):
+    company = actor.require(company_id, "admin")
+    name = name.strip() if isinstance(name, str) else ""
+    if not 1 <= len(name) <= 100 or not name.isprintable():
+        raise DomainError("Kategoriename muss 1 bis 100 druckbare Zeichen enthalten.")
+    # The database uniqueness constraint makes retries safe across REST and MCP.
+    category, created = Category.objects.get_or_create(company=company, name=name)
+    return {"id": category.id, "name": category.name, "created": created}
+
+
 def get_document(actor, document_id, permission="read", lock=False):
     try:
         qs = Document.objects.select_related("company", "account", "category")
