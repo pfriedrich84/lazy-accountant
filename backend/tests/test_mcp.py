@@ -16,7 +16,7 @@ from mcp.client.streamable_http import streamable_http_client
 from accounting import jobs, storage
 from accounting.auth import issue_token
 from accounting.demo import sample_camt, sample_image, sample_pdf
-from accounting.models import Account, Document, Job, Mailbox
+from accounting.models import Account, Category, Document, Job, Mailbox, Membership
 
 
 @pytest.fixture(scope="module")
@@ -37,6 +37,51 @@ def mcp_url(django_db_setup):
     server.should_exit = True
     thread.join(timeout=10)
     assert not thread.is_alive()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_category_creation_requires_company_admin_and_reuses_same_name(mcp_url, actor, companies):
+    company, other = companies[:2]
+    admin = issue_token(actor, "category-admin", [company.id], ["read", "admin"])["token"]
+    process = issue_token(actor, "category-process", [company.id], ["read", "process"])["token"]
+    args = {"company_id": company.id, "name": "  Software & Abos  "}
+
+    async def scenario():
+        async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + process}) as http:
+            async with Client(streamable_http_client(mcp_url + "/mcp/", http_client=http)) as client:
+                assert (await client.call_tool("create_category", args)).is_error
+            denied = await http.post(
+                mcp_url + f"/api/companies/{company.id}/categories/", json={"name": args["name"]}
+            )
+            assert denied.status_code == 404
+        async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + admin}) as http:
+            async with Client(streamable_http_client(mcp_url + "/mcp/", http_client=http)) as client:
+                tools = await client.list_tools()
+                assert "create_category" in {tool.name for tool in tools.tools}
+                assert (await client.call_tool("create_category", {**args, "company_id": other.id})).is_error
+                for invalid in ("   ", "a" * 101, "bad\x00name"):
+                    assert (await client.call_tool("create_category", {**args, "name": invalid})).is_error
+                created = await client.call_tool("create_category", args)
+                assert not created.is_error, created
+                data = created.structured_content
+                assert data["name"] == "Software & Abos" and data["created"] is True
+                again = await client.call_tool("create_category", {**args, "name": data["name"]})
+                assert not again.is_error and again.structured_content == {**data, "created": False}
+                result = await client.call_tool("list_assignments", {"company_id": company.id})
+                assert {"id": data["id"], "name": data["name"]} in result.structured_content["categories"]
+                rest = await http.post(
+                    mcp_url + f"/api/companies/{company.id}/categories/", json={"name": data["name"]}
+                )
+                assert rest.status_code == 200 and rest.json()["id"] == data["id"]
+                await Membership.objects.filter(user_id=actor.user_id, company=company).aupdate(
+                    can_admin=False
+                )
+                denied = await client.call_tool("create_category", {**args, "name": "Nicht angelegt"})
+                assert denied.is_error
+
+    asyncio.run(scenario())
+    assert Category.objects.filter(company=company, name="Software & Abos").count() == 1
+    assert not Category.objects.filter(company=other, name="Software & Abos").exists()
 
 
 @pytest.mark.django_db(transaction=True)
