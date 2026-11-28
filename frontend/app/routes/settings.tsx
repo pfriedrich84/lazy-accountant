@@ -627,6 +627,19 @@ function Tokens({ companyId }: { companyId: number | null }) {
   const [name, setName] = useState("Orca-Agent");
   const [scopes, setScopes] = useState(["read", "process", "inbox"]);
   const [raw, setRaw] = useState("");
+  const assignments = useQuery({
+    queryKey: ["assignments", companyId],
+    queryFn: () => api<Assignments>(`companies/${companyId}/`),
+    enabled: companyId !== null,
+  });
+  const canAdmin = assignments.data?.permissions.admin === true;
+  const scopeOptions = [
+    ["read", "Lesen"],
+    ["process", "Verarbeiten"],
+    ["send", "Versenden"],
+    ["inbox", "Unzugeordneter Eingang"],
+    ...(canAdmin ? [["admin", "Firma verwalten"]] : []),
+  ];
   const list = useQuery({
     queryKey: ["tokens"],
     queryFn: () =>
@@ -649,6 +662,7 @@ function Tokens({ companyId }: { companyId: number | null }) {
       }),
     onSuccess: (result) => {
       setRaw(result.token);
+      setScopes((current) => current.filter((scope) => scope !== "admin"));
       void cache.invalidateQueries({ queryKey: ["tokens"] });
     },
   });
@@ -684,12 +698,7 @@ function Tokens({ companyId }: { companyId: number | null }) {
           flexWrap: "wrap",
         }}
       >
-        {[
-          ["read", "Lesen"],
-          ["process", "Verarbeiten"],
-          ["send", "Versenden"],
-          ["inbox", "Unzugeordneter Eingang"],
-        ].map(([key, title]) => (
+        {scopeOptions.map(([key, title]) => (
           <FormControlLabel
             key={key}
             label={title}
@@ -706,9 +715,23 @@ function Tokens({ companyId }: { companyId: number | null }) {
           />
         ))}
       </Stack>
+      {canAdmin && scopes.includes("admin") && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Diesen Token nur für administrative Aufgaben verwenden, etwa zum
+          Anlegen von Kategorien. Nicht im regulären externen Agenten
+          hinterlegen.
+        </Alert>
+      )}
+      {assignments.data && !canAdmin && (
+        <Typography color="text.secondary" sx={{ mb: 2 }}>
+          Für diese Firma können nur Firmenadmins Tokens erzeugen.
+        </Typography>
+      )}
       <Button
         variant="contained"
-        disabled={!companyId || create.isPending}
+        disabled={
+          !companyId || !canAdmin || scopes.length === 0 || create.isPending
+        }
         onClick={() => create.mutate()}
       >
         Token für gewählte Firma erzeugen
@@ -731,7 +754,9 @@ function Tokens({ companyId }: { companyId: number | null }) {
           <Button onClick={() => setRaw("")}>Anzeige schließen</Button>
         </Alert>
       )}
-      <ErrorAlert error={create.error || list.error || revoke.error} />
+      <ErrorAlert
+        error={assignments.error || create.error || list.error || revoke.error}
+      />
       <Divider sx={{ my: 3 }} />
       {list.data?.map((t) => (
         <Stack
@@ -807,7 +832,7 @@ export default function Settings() {
       {tab === 2 && companyId && (
         <MailSettings key={companyId} companyId={companyId} />
       )}
-      {tab === 3 && <Tokens companyId={companyId} />}
+      {tab === 3 && <Tokens key={companyId} companyId={companyId} />}
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
