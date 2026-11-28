@@ -79,6 +79,12 @@ async def list_assignments(company_id: int, ctx: Context) -> dict[str, Any]:
 
 
 @server.tool()
+async def create_category(company_id: int, name: str, ctx: Context) -> dict[str, Any]:
+    """Nur auf ausdrücklichen Nutzerauftrag mit Firmen-Adminrecht. Gleicher Name liefert dieselbe Kategorie; keine Belegzuordnung."""
+    return await call(ctx, services.create_category, company_id, name)
+
+
+@server.tool()
 async def list_documents(
     ctx: Context,
     company_id: int | None = None,

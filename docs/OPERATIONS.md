@@ -14,6 +14,12 @@ Die Dokumentablage ist das **benannte Docker-Volume `documents`**, gemeinsam an 
 
 Der Host-Port `HTTP_PORT` (Standard `8000`) wird standardmäßig über `HTTP_BIND=0.0.0.0` veröffentlicht. Zugriff nur aus dem vorgesehenen privaten Netz zulassen und tatsächliche Server-IP/Hostnamen in den Host-/Origin-Allowlisten konfigurieren. Für ausschließlich lokalen Zugriff `HTTP_BIND=127.0.0.1` setzen. PostgreSQL bleibt unveröffentlicht.
 
+### MCP von außerhalb des LANs
+
+- **Bevorzugt: privates VPN oder Mesh-VPN**, mit einer Zugriffsregel nur für die vorgesehenen Agenten-Geräte. Port 8000 nicht per Router ins Internet weiterleiten. Firewall oder Bind-Adresse muss Direktzugriffe außerhalb des vorgesehenen Netzes verhindern; Host-/Origin-Allowlisten sind kein Ersatz dafür.
+- Falls ein öffentlicher Zugang erforderlich ist: nur einen **HTTPS-Reverse-Proxy** öffentlich erreichbar machen, den App-Port dahinter privat halten und zusätzlich den Clientzugang einschränken (z. B. mTLS oder feste Quell-IP, sofern mit dem MCP-Client vereinbar). Nur `/mcp/` und bei Bedarf die konkret benötigten Same-Origin-Dateirouten freigeben, etwa Dokument-/Paketdownloads oder den Upload-Transfer. Nicht pauschal `/api/`, die Weboberfläche oder `/admin/` veröffentlichen. Host-/Origin-Allowlisten auf die tatsächlich verwendeten Werte setzen, Rate- und Größenlimits konfigurieren, keine Authorization-Header oder Dokumentinhalte protokollieren. Öffentlichen Betrieb separat abnehmen.
+- Pro Agent einen eigenen, firmengebundenen Bearer-Token mit minimalen Scopes verwenden (z. B. `read`, bei Bedarf `process`). Kein `admin`, `send` oder `inbox` für reguläre externe Läufe, die diese Rechte nicht benötigen. Für administrative Einzelaufträge einen getrennten Zugang über den privaten Pfad verwenden und den Token anschließend widerrufen. Netzwerkzugriff ersetzt die Tokenprüfung nicht.
+
 ```text
 /data/  (Dokumentvolume)
   <eindeutiger-Firmenordner>/YYYY/MM/{ER,AR,Bankkonto,Wertpapiere}/

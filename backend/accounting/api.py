@@ -88,11 +88,14 @@ class Assignments(APIView):
         if collection not in {"accounts", "categories"}:
             raise DomainError("Zuordnung nicht gefunden.", 404)
         actor = request_actor(request)
+        if collection == "categories":
+            result = services.create_category(actor, company_id, request.data.get("name"))
+            return Response(
+                {"id": result["id"], "name": result["name"]}, status=201 if result["created"] else 200
+            )
         company = actor.require(company_id, "admin")
-        model = Account if collection == "accounts" else Category
-        allowed = {"name", "kind", "identifier"} if model is Account else {"name"}
-        values = {k: v for k, v in request.data.items() if k in allowed}
-        obj = model(company=company, **values)
+        values = {k: v for k, v in request.data.items() if k in {"name", "kind", "identifier"}}
+        obj = Account(company=company, **values)
         obj.full_clean()
         obj.save()
         return Response({"id": obj.id, **values}, status=201)
