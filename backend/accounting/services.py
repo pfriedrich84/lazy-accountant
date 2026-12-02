@@ -333,7 +333,7 @@ def detect_media(data, name):
         return "image/jpeg", ".jpg"
     if suffix == "xml" or data.lstrip().startswith(b"<?xml") or data.lstrip().startswith(b"<Document"):
         return "application/xml", ".xml"
-    raise DomainError("Unterstützt sind PDF, JPG, PNG und CAMT-XML.")
+    raise DomainError("Unterstützt sind PDF, JPG, PNG, CAMT-XML und UBL-/CII-Rechnungs-XML.")
 
 
 def ingest(actor, name, data, company_id=None, idempotency_key=None, provenance=None):
@@ -469,8 +469,11 @@ def save_result(actor, payload, source="manual"):
             and doc.media_type != "application/pdf"
         ):
             raise DomainError("Diese Dokumentart erfordert ein Original-PDF.")
-        if result.kind == "bank_camt" and doc.media_type != "application/xml":
-            raise DomainError("CAMT erfordert ein XML-Original.")
+        if result.kind == "bank_camt":
+            if doc.media_type != "application/xml":
+                raise DomainError("CAMT erfordert ein XML-Original.")
+            if "statements" not in doc.parser_result:
+                raise DomainError("XML-Original ist kein unterstützter CAMT-Auszug.")
         related = []
         for identifier in result.related_ids:
             other = get_document(actor, identifier)

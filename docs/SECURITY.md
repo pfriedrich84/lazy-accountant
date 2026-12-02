@@ -2,7 +2,7 @@
 
 ## Sicherheitsgrenze
 
-Alle Web-/REST-Uploads, MCP-Dateitransfers und IMAP-Anhänge verwenden `services.ingest`. Empfangene, nicht leere Dateien bis 25 MiB werden mit SHA-256 atomar und synchronisiert unter `_quarantine/<Dokument-ID>.bin` gespeichert. Transfer-Zwischenstände liegen unter `_quarantine/transfers/`. Nicht unterstützte Formate werden **nicht freigegeben**, sondern bleiben als sichtbarer Importfall erhalten. Die erlaubten Formate bleiben PDF, JPG, PNG und unterstütztes CAMT-XML; ZIP/Archive werden nicht hinzugefügt. Größenüberschreitungen werden abgelehnt; bei IMAP verbleibt die Nachricht unverändert auf dem Server, Herkunft und Fehler bleiben gespeichert.
+Alle Web-/REST-Uploads, MCP-Dateitransfers und IMAP-Anhänge verwenden `services.ingest`. Empfangene, nicht leere Dateien bis 25 MiB werden mit SHA-256 atomar und synchronisiert unter `_quarantine/<Dokument-ID>.bin` gespeichert. Transfer-Zwischenstände liegen unter `_quarantine/transfers/`. Nicht unterstützte Formate werden **nicht freigegeben**, sondern bleiben als sichtbarer Importfall erhalten. Die erlaubten Formate sind PDF, JPG, PNG, unterstütztes CAMT-XML sowie explizit erkannte UBL-/CII-Rechnungs-XML-Container; ZIP/Archive werden nicht hinzugefügt. Bei Rechnungs-XML bedeutet die erfolgreiche Formatprüfung nur sicheres, wohlgeformtes XML mit bekanntem Wurzelelement/Namespace, nicht XSD-/EN16931-Konformität oder fachliche Verarbeitung. Details: [XML-E-Rechnungen](XML-INVOICES.md). Größenüberschreitungen werden abgelehnt; bei IMAP verbleibt die Nachricht unverändert auf dem Server, Herkunft und Fehler bleiben gespeichert.
 
 `security_status` ist unabhängig von fachlichem `status`, Dubletten und Zuordnungen:
 
@@ -64,6 +64,8 @@ docker build -f docker/clamav/Dockerfile -t clamav-on-demand .
 docker run -d --name clamav-integration -p 127.0.0.1:13311:3311 clamav-on-demand
 RUN_CLAMAV_TESTS=1 CLAMAV_HOST=127.0.0.1 CLAMAV_GATEWAY_PORT=13311 uv run pytest -q -m clamav
 ```
+
+Regressionstests mit simulierten Scannerantworten prüfen außerdem UBL-/CII-Rechnungs-XML ohne automatische Rechnungsdatenübernahme, IMAP-Begleitdateien, erneute Prüfung mit gleicher Identität und unveränderte Sperren für unbekannte/defekte XML-, DTD-/Entity- und Scannerfehlerfälle. Diese Tests ersetzen keine Live-Abnahme eines konkreten E-Rechnungsoriginals.
 
 Echte Tests prüfen INSTREAM, PDF/Bild/CAMT, EICAR über REST, den tatsächlichen MCP-Transport und IMAP, verschlüsselte PDF sowie überschrittene Streamlimits. Service-Tests ergänzen Ausfall, Timeout, fehlende Signaturdatenbank, korrekte Scanentscheidungen auch mit älteren Signaturen, Heuristiklimits, nicht eindeutige Antworten, Zustands-/Zugriffssperren, Wiederaufnahme, identische Reimporte, Manipulation während/nach Scan und spätere Paketsperren ohne Snapshotänderung. CI startet den gepinnten Scanner mit Produktionskonfiguration; Compose-Smoke prüft außerdem, dass weder Scanner-Port noch Dokumentvolume öffentlich/mit dem Scanner geteilt werden. Browser-Smoke prüft die Quarantäneanzeige mit EICAR.
 

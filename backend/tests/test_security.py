@@ -109,6 +109,120 @@ def test_clean_release_exact_bytes(actor, companies, data, name, media):
     assert doc.scans.get().engine == ENGINE
 
 
+@pytest.mark.parametrize(
+    "namespace,root,format_name",
+    [
+        ("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", "Invoice", "ubl_invoice"),
+        ("urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2", "CreditNote", "ubl_credit_note"),
+        (
+            "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
+            "CrossIndustryInvoice",
+            "cii_invoice",
+        ),
+    ],
+)
+def test_einvoice_xml_release_without_accounting_processing(
+    client, actor, companies, namespace, root, format_name
+):
+    data = f'<?xml version="1.0"?><{root} xmlns="{namespace}"><ID>INV-3</ID></{root}>'.encode()
+    value = services.ingest(actor, "invoice.xml", data, companies[0].id)
+    doc = Document.objects.get(id=value["document"]["id"])
+    assert_blocked(client, actor, doc)
+    scan(doc)
+    assert doc.security_status == "clean", doc.security_error
+    assert doc.media_type == "application/xml"
+    assert doc.kind == ""  # Never manufacture a bank statement or a second invoice.
+    assert doc.status == "new" and doc.metadata == {}
+    assert doc.parser_result == {
+        "format": format_name,
+        "namespace": namespace,
+        "root": root,
+        "validation": "well_formed_xml_only",
+        "processing_supported": False,
+        "notice": "XML-Struktur sicher gelesen; keine XSD-/EN16931-Validierung oder Rechnungsdatenübernahme.",
+    }
+    assert storage.read_original(doc) == data
+    response = client.get(f"/api/documents/{doc.id}/text/")
+    assert response.status_code == 200
+    assert response.json()["text"] == data.decode()
+    assert response.json()["structured"] == doc.parser_result
+    assert client.get(f"/api/documents/{doc.id}/original/").status_code == 200
+    assert doc.scans.get().result == "clean"
+    assert doc.scanned_sha256 == storage.checksum(data)
+    assert not mail.import_errors(actor, companies[0].id)
+    with pytest.raises(DomainError, match="kein unterstützter CAMT"):
+        services.save_result(actor, result(services.document_data(doc), companies[0].id, kind="bank_camt"))
+    assert client.get(f"/api/documents/{doc.id}/page/").status_code == 400
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><broken></Invoice>',
+        b'<Invoice xmlns="urn:unknown:invoice"/>',
+        b"<Invoice/>",
+        b'<Document xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>',
+        b'<Invoice xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.99"/>',
+        b'<!DOCTYPE Invoice [<!ENTITY x "unsafe">]><Invoice '
+        b'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">&x;</Invoice>',
+        b'<!DOCTYPE Invoice SYSTEM "https://example.invalid/invoice.dtd"><Invoice '
+        b'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>',
+        b'<!DOCTYPE Invoice [<!ENTITY x SYSTEM "file:///etc/passwd">]><Invoice '
+        b'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">&x;</Invoice>',
+    ],
+)
+def test_invalid_or_unsafe_invoice_xml_stays_quarantined(client, actor, companies, data):
+    value = services.ingest(actor, "invoice.xml", data, companies[0].id)
+    doc = Document.objects.get(id=value["document"]["id"])
+    scan(doc)
+    assert doc.security_status == "error"
+    assert doc.scanned_sha256 == ""
+    assert not doc.parser_result and not doc.original_path.startswith("_originals/")
+    assert storage.path(doc.quarantine_path).read_bytes() == data
+    assert_blocked(client, actor, doc)
+
+
+@pytest.mark.parametrize("outcome", ["error", "infected"])
+def test_einvoice_never_bypasses_malware_scan(client, actor, companies, outcome):
+    data = b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>'
+    value = services.ingest(actor, "invoice.xml", data, companies[0].id)
+    doc = Document.objects.get(id=value["document"]["id"])
+    with patch.object(security, "inspect_bytes", side_effect=AssertionError("parser called")):
+        scan(doc, outcome)
+    assert doc.security_status == outcome
+    assert_blocked(client, actor, doc)
+
+
+def test_imap_invoice_xml_companion_and_rescan_keep_identity(actor, companies):
+    mailbox = Mailbox.objects.create(company=companies[0])
+    data = b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>'
+    message = EmailMessage()
+    message.set_content("Invoice PDF and structured companion")
+    message.add_attachment(sample_pdf(["INV-3"]), maintype="application", subtype="pdf", filename="INV-3.pdf")
+    message.add_attachment(data, maintype="application", subtype="xml", filename="INV-3.xml")
+    raw = message.as_bytes()
+    mail.import_message(actor, mailbox, "1", "1", raw)
+    scan(Document.objects.get(original_name="INV-3.pdf"))
+    doc = Document.objects.get(original_name="INV-3.xml")
+    identifier, digest, version = doc.id, doc.sha256, doc.version
+    source_id = doc.sources.get().id
+    scan(doc, "error")
+    assert mail.import_errors(actor, companies[0].id)
+    security.request_scan(actor, doc.id)
+    doc.refresh_from_db()
+    assert doc.security_status == "pending"
+    scan(doc)
+    assert doc.security_status == "clean" and doc.kind == "" and doc.metadata == {}
+    assert (doc.id, doc.sha256, doc.version) == (identifier, digest, version)
+    assert doc.sources.get().id == source_id
+    assert storage.read_original(doc) == data
+    mail.import_message(actor, mailbox, "1", "1", raw)
+    assert Document.objects.count() == 2  # Separate originals, not two accounting entries.
+    assert ImportSource.objects.count() == 2
+    assert not mail.import_errors(actor, companies[0].id)
+    assert doc.scans.count() == 2
+
+
 @pytest.mark.parametrize("channel", ["rest", "mcp", "imap"])
 def test_eicar_all_channels_and_identical_reimport(client, actor, companies, channel):
     company = companies[0]

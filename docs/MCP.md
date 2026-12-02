@@ -8,6 +8,8 @@ Die Postfach-Checkbox `enabled` steuert **nur die automatische nächtliche Abhol
 
 `complete_upload` und erfolgreiche IMAP-Übernahme bedeuten **dauerhafte Quarantäne**, nicht sofortige Dateifreigabe. `get_document`/`list_documents` liefern `security_status` (`pending`, `scanning`, `clean`, `infected`, `error`), `security_error`, Scanzeitpunkt und Hash. Nur `clean` erlaubt Claims, Auslese, Original-/Seitenzugriff und Ergebnisübernahme. Bei wartenden Scans begrenzt erneut abfragen; Fehler/Funde sichtbar berichten, nicht durch `approve` oder Dubletten umgehen. `get_file_access` gibt bei Sperre keine Download-URLs aus. Direkte REST-Dateizugriffe antworten trotzdem unabhängig davon mit 423.
 
+Erkannte UBL-/CII-Rechnungs-XML-Dateien können nach erfolgreichem Scan technisch gelesen werden, ohne sie als CAMT oder zweite Rechnung zu klassifizieren. `parser_result` nennt Format, Namespace, Wurzelelement, `validation=well_formed_xml_only` und `processing_supported=false`. Das ist keine XSD-/EN16931-Validierung; siehe [XML-E-Rechnungen](XML-INVOICES.md).
+
 `rescan_document(document_id)` benötigt `process`, setzt eine neue tatsächliche Prüfung in Gang und hält die Sperre bis zum Erfolg aufrecht. Keine Malware-Ausnahmefreigabe. Details enthalten `scans` und `security_impact` mit betroffenen Paket-/Versand-IDs. Paketvorschau liefert `security_blocked` sowie gesperrte IMAP-Fälle unter `blocked_imports`; Paketdetails dynamische `security_blocked`. Spätere Funde sperren unveränderte alte Snapshots gegen Download und weiteren Versand. [Betrieb und Grenzen](SECURITY.md).
 
 ## Transport und Authentifizierung
@@ -44,7 +46,7 @@ Die aktuellen JSON-Schemas werden durch die offiziellen SDK-Dekoratoren aus Typa
 | `create_category(company_id, name)` | Kategorie nur auf ausdrücklichen Auftrag mit Firmen-Adminrecht anlegen; keine Belegzuordnung |
 | `list_documents` | Stabile UUID-Cursor-Paginierung, Status/Art/Firma/Periode/Suche |
 | `get_document` | Metadaten, Revision, Prüfpunkte, CAMT-Ergebnis, Herkunft/Revisionen |
-| `read_document` | PDF-Text pro Seite bzw. XML und deterministische CAMT-Daten |
+| `read_document` | PDF-Text pro Seite bzw. XML mit deterministischen CAMT-Daten oder technischer UBL-/CII-Formaterkennung (keine Rechnungsdatenübernahme) |
 | `read_page_image` | Tatsächlicher MCP-Bildinhalt einer PDF-Seite / eines Bildbelegs |
 | `get_file_access` | Relative authentifizierte Original-/Seiten-URLs samt SHA256, nur bei `clean` |
 | `rescan_document` | Erneute Malwareprüfung anfordern, kein Freigabe-Override |

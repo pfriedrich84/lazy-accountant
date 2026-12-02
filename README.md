@@ -81,7 +81,7 @@ Die Screenshots zeigen Ablage, Ergebnisse und offene Fälle, nicht eine verpflic
 
 ### 1. Ein gesammelter Dokumenteingang
 
-Anhänge aus dem eingerichteten Belegpostfach landen im Eingang. PDFs, JPG/PNG und CAMT-XML lassen sich zusätzlich hochladen. Ihr Agent kann den Abruf auch ausdrücklich anstoßen und den Eingang über MCP aufarbeiten. Dokumente ohne sichere Firmenzuordnung bleiben zunächst im persönlichen Eingang.
+Anhänge aus dem eingerichteten Belegpostfach landen im Eingang. PDFs, JPG/PNG und CAMT-XML lassen sich zusätzlich hochladen. UBL-/CII-Rechnungs-XML wird nach erfolgreicher Sicherheits-/XML-Strukturprüfung als Original zugänglich, ohne automatische Rechnungsdatenübernahme oder CAMT-Einordnung; siehe [XML-E-Rechnungen](docs/XML-INVOICES.md). Ihr Agent kann den Abruf auch ausdrücklich anstoßen und den Eingang über MCP aufarbeiten. Dokumente ohne sichere Firmenzuordnung bleiben zunächst im persönlichen Eingang.
 
 Neue Dateien werden erst nach erfolgreicher lokaler Malwareprüfung für Agentenbearbeitung und Dateizugriff freigegeben. Gesperrte Dateien bleiben sichtbar.
 
