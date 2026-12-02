@@ -22,9 +22,12 @@ TEXT = re.compile(
     r"CARD DATE (?P<card_date>[0-9]{4}-[0-9]{2}-[0-9]{2})(?![\w-])"
 )
 
-# Exact source-checked E-COMM layout; no whitespace normalization or prose guessing.
+# Source-checked E-COMM layouts; no whitespace normalization or prose guessing.
+# v1 remains byte-for-byte compatible; v2 additionally accepts exactly six spaces
+# before a three-digit original amount. Do not generalize to arbitrary whitespace.
+ECOMM_METHODS = {"bank-ecomm-v1", "bank-ecomm-v2"}
 ECOMM = re.compile(
-    r"E-COMM {7}(?P<original>[0-9]+,[0-9]{2}) (?P<currency>[A-Z]{3}) "
+    r"E-COMM(?P<padding> {6,7})(?P<original>[0-9]+,[0-9]{2}) (?P<currency>[A-Z]{3}) "
     r"(?P<card>[A-Z][0-9]) {3}(?P<day>[0-9]{2})\.(?P<month>[0-9]{2})\. "
     r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})"
     r"(?P<merchant>[A-Z0-9][A-Z0-9,. -]*?) [0-9]{5} [0-9]{3}"
@@ -56,8 +59,9 @@ def text_evidence(detail, ns, tx):
         raw = n.text or ""
         spans.extend((index, match, "bank-text-v1") for match in TEXT.finditer(raw))
         match = ECOMM.fullmatch(raw)
-        if match:
-            spans.append((index, match, "bank-ecomm-v1"))
+        if match and (len(match["padding"]) == 7 or len(match["original"]) == 6):
+            method = "bank-ecomm-v1" if len(match["padding"]) == 7 else "bank-ecomm-v2"
+            spans.append((index, match, method))
         elif "E-COMM" in raw:
             raise ValueError("Ungültige oder mehrdeutige E-COMM-Textbelegstelle")
     if len(spans) != 1:
@@ -65,7 +69,7 @@ def text_evidence(detail, ns, tx):
     index, match, method = spans[0]
     data = match.groupdict()
     extra = {}
-    if method == "bank-ecomm-v1":
+    if method in ECOMM_METHODS:
         if tx.currency != "EUR" or tx.direction != "DBIT":
             raise ValueError("E-COMM unterstützt nur EUR-Kartenbelastungen")
         # The card date has no year. VOM is not evidence of that missing year.
@@ -219,7 +223,7 @@ def evidence(tx):
                         (tx.amount - fee, tx.currency),
                     }:
                         raise ValueError("Strukturierter Detailbetrag widerspricht FX-Beleg")
-            direction = INVERSE if base["method"] == "bank-ecomm-v1" else DIRECT
+            direction = INVERSE if base["method"] in ECOMM_METHODS else DIRECT
             if converted(original_amount, rate, tx.currency, direction) + fee != tx.amount:
                 raise ValueError("Original, belegter Kurs und Gebühren stimmen nicht mit Bankbetrag überein")
             if (
@@ -375,7 +379,7 @@ def _preview(actor, tx, bank_version, evidence_id, legs):
                     "E-COMM: Kursrichtung und EUR-Inklusivspesen nur durch Betragskonsistenz abgeleitet; "
                     "Kartendatum ohne Jahr, VOM-Datum nicht als Karten-/Kursdatum interpretiert."
                 ]
-                if selected["method"] == "bank-ecomm-v1"
+                if selected["method"] in ECOMM_METHODS
                 else []
             ),
         ],

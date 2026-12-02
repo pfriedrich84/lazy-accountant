@@ -67,6 +67,18 @@ Komma, Punkt und Bindestrich; vor dem Ländercode steht eine fünfstellige Postl
 Beträge haben zwei, der Kurs sechs Nachkommastellen mit Dezimalkomma.
 Unterstützt werden nur EUR-Bankbelastungen mit abweichender Originalwährung.
 
+`bank-ecomm-v2` ergänzt ausschließlich die quellengeprüfte Variante mit **sechs**
+ASCII-Leerzeichen vor einem **dreistelligen** Originalbetrag (synthetisch):
+
+```text
+E-COMM      168,00 USD K7   16.04. 09:42FABLEX, LAB. NEW CLOUDPORT 58243 840SPESEN: 2,50  KURS: 1,200000  VOM:14.04.2031
+```
+
+Alle anderen Felder und Sicherheitsprüfungen bleiben gleich. Andere Abstände,
+mehrere Belegstellen oder widersprüchliche Beträge werden nicht toleriert.
+Bisherige v1-Belegstellen behalten ihre Methodenkennung und Evidenz-ID; die
+neue Variante erhält v2, ohne gespeicherte Zuordnungen oder Snapshots umzuschreiben.
+
 `KURS:` und `SPESEN:` deklarieren selbst weder Kursrichtung noch Gebührenwährung.
 Für diese Grammatik wird die inverse Relation geprüft:
 `round(Original / KURS) + SPESEN = Bankbetrag EUR`.
