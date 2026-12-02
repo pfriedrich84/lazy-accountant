@@ -165,6 +165,9 @@ test("Firma anlegen → PDF hochladen → prüfen → Paket herunterladen", asyn
   await page.getByLabel("Währung (ISO, z. B. EUR)").fill("EUR");
   await page.getByRole("button", { name: "Prüfen & freigeben" }).click();
   await expect(page.getByText("Geprüft", { exact: true })).toBeVisible();
+  // Mobile keeps Prüfdaten active after saving; inspect the original through its tab.
+  const originalTab = page.getByRole("tab", { name: "Original", exact: true });
+  if (await originalTab.isVisible()) await originalTab.click();
   await expect(page.locator(".preview-page")).toBeVisible();
   await expect
     .poll(() =>
@@ -174,6 +177,8 @@ test("Firma anlegen → PDF hochladen → prüfen → Paket herunterladen", asyn
     )
     .toBeGreaterThan(0);
   await page.screenshot({ path: info.outputPath("pruefung.png") });
+  const dataTab = page.getByRole("tab", { name: "Prüfdaten", exact: true });
+  if (await dataTab.isVisible()) await dataTab.click();
   await page
     .getByLabel("Übergabemonat", { exact: true })
     .first()
