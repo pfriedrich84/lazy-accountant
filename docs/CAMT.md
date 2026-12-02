@@ -2,6 +2,8 @@
 
 Parser: `backend/accounting/camt.py`, `defusedxml` mit verbotenen DTDs, Entities und externen Referenzen. Originalbytes werden **vor der Auslese** unverändert mit SHA256 in privater Quarantäne gespeichert. Erst ein erfolgreicher lokaler ClamAV-Scan erlaubt den ressourcenbegrenzten Parserprozess. Ein Parser-/Versionsfehler verliert keine Originaldatei, bleibt aber als sichtbarer Sicherheitsfehler gesperrt. Siehe [SECURITY.md](SECURITY.md).
 
+Die XML-Formatprüfung in `backend/accounting/xml_documents.py` unterscheidet CAMT von [UBL-/CII-Rechnungs-XML](XML-INVOICES.md). Nur tatsächliche CAMT-Parserresultate werden automatisch als `bank_camt` eingeordnet. Die CAMT-Parserdaten bleiben unverändert; Rechnungs-XML wird nicht an den Bankabgleich weitergereicht.
+
 ## Explizit akzeptierte Namespaces
 
 Für `camt.052`, `camt.053` und `camt.054` jeweils die Versionen **001.02, 001.08, 001.10, 001.11, 001.12, 001.13**:
@@ -38,7 +40,7 @@ Ein PDF ohne eigenen Zeitraumaufdruck darf den ausdrücklich angegebenen Zeitrau
 
 ## Fehler und Grenzen
 
-- Unbekannter/fehlender Namespace, kaputtes XML oder fehlender Auszug: `security_status=error`, sichtbarer Fehlergrund, keine Freigabe und kein Datei-/Textzugriff.
+- Bei Bank-XML: unbekannter/fehlender CAMT-Namespace, kaputtes XML oder fehlender Auszug: `security_status=error`, sichtbarer Fehlergrund, keine Freigabe und kein Datei-/Textzugriff.
 - DTD/Entity-Versuch: Abbruch der Auslese, Original bleibt erhalten; keine Netzwerk-/Dateisystemauflösung.
 - Uploadlimit standardmäßig 25 MiB. Der Mailimport prüft zusätzlich die gesamte Nachricht vor dem Abruf (50 MiB) und die Anhangsanzahl.
 - Nicht unterstützte Mailanhänge bleiben als gesperrte Importfälle mit Herkunft und gesicherten Bytes im technischen `_quarantine`-Bereich erhalten. Überlimit-Nachrichten bleiben unverändert im Postfach mit sichtbarem Fehler/UID.

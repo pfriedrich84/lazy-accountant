@@ -142,7 +142,7 @@ def run_scan(document_id):
                     current.name_source = "fallback"
                 current.parser_result = parsed
                 current.parser_error = ""
-                if media == "application/xml":
+                if media == "application/xml" and "statements" in parsed:
                     current.kind = "bank_camt"
                 current.scanned_sha256 = doc.sha256
             except OSError, DomainError:

@@ -16,7 +16,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     from PIL import Image
     from pypdf import PdfReader
-    from .camt import parse_camt
+    from .xml_documents import inspect_xml
 
     data = sys.stdin.buffer.read(25 * 1024 * 1024 + 1)
     if len(data) > 25 * 1024 * 1024:
@@ -26,7 +26,7 @@ def main():
         representation(data, media, sys.argv[2], int(sys.argv[3]))
         return
     if media == "application/xml":
-        result = parse_camt(data)
+        result = inspect_xml(data)
     elif media == "application/pdf":
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
@@ -51,14 +51,14 @@ def main():
 def representation(data, media, operation, page):
     from PIL import Image, ImageOps
     from pypdf import PdfReader
-    from .camt import parse_camt
+    from .xml_documents import inspect_xml
 
     if not 1 <= page <= 500:
         raise ValueError("Page limit")
     if media == "application/xml":
         if operation == "image":
             raise ValueError("XML has no page image")
-        result = {"text": data.decode("utf-8", errors="replace"), "structured": parse_camt(data)}
+        result = {"text": data.decode("utf-8", errors="replace"), "structured": inspect_xml(data)}
     elif media.startswith("image/"):
         if page != 1:
             raise ValueError("Page not found")
