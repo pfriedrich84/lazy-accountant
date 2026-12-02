@@ -19,6 +19,8 @@ STRUCTURED = """<AmtDtls><InstdAmt><Amt Ccy="USD">60.00</Amt><CcyXchg>
 
 ECOMM_A = "E-COMM       84,00 USD K7   16.04. 09:42FABLEX, LAB. NEW CLOUDPORT 58243 840SPESEN: 1,75  KURS: 1,200000  VOM:14.04.2031"
 ECOMM_B = "E-COMM       96,00 USD K7   08.04. 17:36CLOUDLOOMS, LAB NOV VALE 58342 840SPESEN: 2,25  KURS: 1,280000  VOM:07.04.2031"
+# Synthetic three-digit amount: one fewer padding space, all other fields unchanged.
+ECOMM_C = "E-COMM      168,00 USD K7   16.04. 09:42FABLEX, LAB. NEW CLOUDPORT 58243 840SPESEN: 2,50  KURS: 1,200000  VOM:14.04.2031"
 
 
 def ecomm_setup(actor, company, text=ECOMM_A, amount="71.75", fields=None):
@@ -39,6 +41,7 @@ def ecomm_setup(actor, company, text=ECOMM_A, amount="71.75", fields=None):
     [
         (ECOMM_A, "71.75", "84.00", "70.00", "1.75", "1.200000"),
         (ECOMM_B, "77.25", "96.00", "75.00", "2.25", "1.280000"),
+        (ECOMM_C, "142.50", "168.00", "140.00", "2.50", "1.200000"),
     ],
 )
 def test_ecomm_neutral_structures_full_confirmation_and_undo(
@@ -49,7 +52,7 @@ def test_ecomm_neutral_structures_full_confirmation_and_undo(
     result = fx.get_evidence(actor, tx.id)
     assert not result["issues"]
     ev = result["items"][0]
-    assert ev["method"] == "bank-ecomm-v1"
+    assert ev["method"] == ("bank-ecomm-v2" if text == ECOMM_C else "bank-ecomm-v1")
     assert ev["quote"] == text
     assert text[ev["text_start"] : ev["text_end"]] == text
     assert ev["original_amount"] == original and ev["rate"] == rate
@@ -117,6 +120,11 @@ def test_ecomm_absent_or_neutral_instructed_amount(actor, companies, fields):
         (ECOMM_A.replace("14.04.2031", "31.02.2031"), "71.75"),
         (ECOMM_A.replace("84,00", "84.00"), "71.75"),
         (ECOMM_A.replace("K7   ", "K7  "), "71.75"),
+        (ECOMM_A.replace("E-COMM       ", "E-COMM      "), "71.75"),
+        (ECOMM_C.replace("E-COMM      ", "E-COMM     "), "142.50"),
+        (ECOMM_C.replace("168,00", "1680,00"), "1402.50"),
+        (ECOMM_C.replace("2,50", "3,50"), "142.50"),
+        (ECOMM_C + " " + ECOMM_A, "142.50"),
         (ECOMM_A + " " + ECOMM_A, "71.75"),
         (ECOMM_A + " " + TEXT, "71.75"),
         (ECOMM_A + " KURS: 1,300000", "71.75"),
