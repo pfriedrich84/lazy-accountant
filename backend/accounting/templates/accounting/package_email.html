@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+</head>
+<body style="margin:0;padding:0;background:#e9efed;color:#172d2a;font-family:Arial,Helvetica,sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#e9efed">
+<tr><td align="center" style="padding:28px 14px;">
+  <!--[if mso]><table role="presentation" width="600" align="center" cellspacing="0" cellpadding="0"><tr><td><![endif]-->
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;">
+    <tr><td bgcolor="#133e37" style="padding:22px 26px;color:#fff;">
+      <table role="presentation" cellspacing="0" cellpadding="0"><tr>
+        <td align="center" height="42" bgcolor="#d2eddf" style="min-width:42px;padding:0 6px;color:#133e37;font-size:17px;font-weight:bold;">
+          {% if company_logo_cid %}<img src="cid:{{ company_logo_cid }}" alt="" height="42" style="display:block;width:auto;max-width:72px;max-height:42px;border:0;">{% else %}{{ initials }}{% endif %}
+        </td>
+        <td style="padding-left:13px;color:#fff;font-size:17px;font-weight:bold;">{{ company }}</td>
+      </tr></table>
+    </td></tr>
+    <tr><td bgcolor="#ffffff" style="padding:30px 26px 26px;">
+      <h1 style="margin:0;color:#172d2a;font-size:28px;line-height:1.16;letter-spacing:-.7px;overflow-wrap:anywhere;">{{ title }}</h1>
+      <p style="margin:18px 0 24px;color:#354b45;font-size:16px;line-height:24px;">{{ intro|linebreaksbr }}</p>
+      {% if notes %}<p style="color:#354b45;font-size:15px;line-height:22px;">{{ notes }}</p>{% endif %}
+      <h2 style="margin:0 0 9px;color:#172d2a;font-size:18px;line-height:24px;">Anhänge</h2>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #b5c8c0;">
+        <tr><td style="padding:13px 0;border-bottom:1px solid #b5c8c0;font-size:15px;line-height:22px;"><strong>{{ filename }}</strong><br><span style="color:#425650;">{{ attachment_info }}</span></td></tr>
+        <tr><td style="padding:13px 0;border-bottom:1px solid #b5c8c0;font-size:15px;line-height:22px;"><strong>Gesamtinhaltsliste.json</strong><br><span style="color:#425650;">Dateiverzeichnis mit Prüfsummen</span></td></tr>
+      </table>
+      {% if instructions %}<p style="color:#354b45;font-size:14px;line-height:21px;overflow-wrap:anywhere;word-break:break-word;">{{ instructions|linebreaksbr }}</p>{% endif %}
+      <p style="margin:21px 0 0;color:#354b45;font-size:14px;line-height:21px;">{{ follow_up }}</p>
+    </td></tr>
+    <tr><td bgcolor="#dce9e3" style="padding:14px 26px;color:#354b45;font-size:13px;line-height:20px;">{{ company }} · Paketversion {{ version }}</td></tr>
+    <tr><td style="padding:14px 4px 0;">
+      <table role="presentation" cellspacing="0" cellpadding="0"><tr>
+        <td><img src="cid:{{ product_icon_cid }}" width="24" height="24" alt="" style="display:block;border:0;"></td>
+        <td style="padding-left:8px;color:#425650;font-size:13px;line-height:22px;">Erstellt mit <strong>Lazy Accountant</strong> · <a href="{{ project_url }}" style="color:#133e37;text-decoration:underline;">GitHub</a></td>
+      </tr></table>
+    </td></tr>
+  </table>
+  <!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

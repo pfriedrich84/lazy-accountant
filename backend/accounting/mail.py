@@ -9,18 +9,29 @@ import ssl
 import time
 from email import policy
 from email.parser import BytesParser
+from email.headerregistry import Address
 from email.utils import getaddresses, make_msgid
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.core.mail.backends.smtp import EmailBackend as DjangoSMTPBackend
-from django.utils.module_loading import import_string
 from django.db import transaction
+from django.template.loader import render_to_string
 from django.utils import timezone
+from django.utils.module_loading import import_string
 
 from . import storage
 from .auth import Actor, DomainError
+from .mail_branding import (
+    DEFAULT_BODY,
+    DEFAULT_SUBJECT,
+    PROJECT_URL,
+    PackageEmail,
+    format_periods,
+    normalize_logo,
+    product_icon,
+)
 from .models import Dispatch, ImportSource, Job, Mailbox, SendAttempt
 from .packages import get_package, package_bytes, require_package_safe
 from .services import ingest
@@ -67,11 +78,14 @@ def mail_config(actor, company_id, payload=None):
     company = actor.require(company_id, "admin")
     mailbox, _ = Mailbox.objects.get_or_create(company=company)
     if payload is not None:
-        unknown = set(payload) - CONFIG_FIELDS
+        unknown = set(payload) - CONFIG_FIELDS - {"logo_upload"}
         if unknown:
             raise DomainError("Unbekannte Mail-Einstellungen: " + ", ".join(sorted(unknown)))
         for key, value in payload.items():
-            if key in SECRET_FIELDS:
+            if key == "logo_upload":
+                if value is not None:
+                    mailbox.logo_png = normalize_logo(value)
+            elif key in SECRET_FIELDS:
                 # null leaves a secret unchanged; empty string explicitly removes it.
                 if value is not None:
                     setattr(mailbox, key, encrypt(value))
@@ -113,6 +127,7 @@ def mail_config(actor, company_id, payload=None):
         mailbox.save()
     result = {k: getattr(mailbox, k) for k in CONFIG_FIELDS - SECRET_FIELDS}
     result.update({k + "_set": bool(getattr(mailbox, k)) for k in SECRET_FIELDS})
+    result["logo_set"] = bool(mailbox.logo_png)
     result.update(
         {
             "id": mailbox.id,
@@ -353,6 +368,10 @@ def import_errors(actor, company_id, *, include_excluded=True):
     ]
 
 
+def public_parts(parts):
+    return [{k: v for k, v in p.items() if k not in {"path", "html"}} for p in parts]
+
+
 def dispatch_data(d):
     return {
         "id": str(d.id),
@@ -360,7 +379,7 @@ def dispatch_data(d):
         "recipients": d.recipients,
         "status": d.status,
         "resend_of": str(d.resend_of_id) if d.resend_of_id else None,
-        "parts": [{k: v for k, v in p.items() if k != "path"} for p in d.parts],
+        "parts": public_parts(d.parts),
         "attempts": list(
             d.attempts.values("id", "part", "message_id", "status", "detail", "started_at", "finished_at")
         ),
@@ -423,33 +442,106 @@ def queue_dispatch(actor, package_id, idempotency_key, resend_of=None):
     return dispatch_data(d)
 
 
-def make_message(dispatch, mailbox, part, manifest, message_id):
+def make_message(dispatch, mailbox, part, manifest, message_id, *, part_bytes=None):
     package = dispatch.package
     require_package_safe(package)
     snapshot = package.snapshot
+    company = (
+        snapshot["company"].get("legal_name") or package.company.legal_name or snapshot["company"]["name"]
+    )
+    # Company names are also used in headers, so keep them on a single line.
+    company = " ".join(company.split()) or "Firma"
+    period = format_periods(package.periods)
+    title = f"Buchhaltungsunterlagen für {period}"
+    notes = (
+        "Offene Punkte siehe Begleitschreiben und Inhaltsliste."
+        if any(snapshot.get(key) for key in ("excluded", "unassigned_inbox", "blocked_imports"))
+        else ""
+    )
     substitutions = {
-        "company": snapshot["company"]["name"],
+        "company": " ".join(snapshot["company"]["name"].split()),
         "period": ", ".join(package.periods),
         "version": package.version,
-        "notes": "Offene Punkte siehe Begleitschreiben und Inhaltsliste.",
+        "notes": notes,
     }
-    subject = mailbox.subject_template.format(**substitutions) + f" [{part['number']}/{part['total']}]"
-    body = mailbox.body_template.format(**substitutions)
+    subject = (
+        f"{title} – {company}"
+        if mailbox.subject_template == DEFAULT_SUBJECT
+        else mailbox.subject_template.format(**substitutions)
+    )
+    intro = (
+        f"Im Anhang findest du die Unterlagen der {company} für den Monatsabschluss."
+        if mailbox.body_template == DEFAULT_BODY
+        else mailbox.body_template.format(**substitutions).strip()
+    )
+    part_label = instructions = ""
+    count = len(snapshot["documents"])
+    attachment_info = (
+        f"{count} Originaldokument{'e' if count != 1 else ''}, Belegübersicht und Begleitschreiben"
+        if count
+        else "Belegübersicht und Begleitschreiben"
+    )
     if part["total"] > 1:
-        body += (
-            "\nMehrteilige ZIP-Datei: Alle Teile in dasselbe Verzeichnis laden und in aufsteigender Reihenfolge binär zusammenfügen.\n"
+        part_label = f"Teil {part['number']} von {part['total']}"
+        subject += f" – {part_label}"
+        attachment_info = f"{part_label} des ZIP-Archivs"
+        instructions = (
+            "Alle Teile in dasselbe Verzeichnis laden und in aufsteigender Reihenfolge binär zusammenfügen.\n"
             "Linux/macOS: cat paket.zip.part* > paket.zip\nPowerShell: siehe README der Anwendung.\n"
-            f"Prüfsumme ZIP (SHA256): {package.sha256}\n"
+            f"SHA256 des vollständigen ZIP: {package.sha256}"
         )
-    msg = EmailMessage(
+    follow_up = "Bei Rückfragen kannst du direkt auf diese E-Mail antworten."
+    context = {
+        "company": company,
+        "initials": "".join(word[0].upper() for word in company.split()[:2]),
+        "title": title,
+        "intro": intro,
+        "notes": notes if mailbox.body_template == DEFAULT_BODY else "",
+        "filename": part["filename"],
+        "attachment_info": attachment_info,
+        "part_label": part_label,
+        "instructions": instructions,
+        "follow_up": follow_up,
+        "version": package.version,
+        "project_url": PROJECT_URL,
+        "company_logo_cid": f"company-logo.{message_id[1:-1]}" if mailbox.logo_png else "",
+        "product_icon_cid": f"lazy-accountant.{message_id[1:-1]}",
+    }
+    body = "\n\n".join(
+        filter(
+            None,
+            (
+                title,
+                intro,
+                context["notes"],
+                f"Anhänge:\n{part['filename']} – {attachment_info}\nGesamtinhaltsliste.json – Dateiverzeichnis mit Prüfsummen",
+                instructions,
+                follow_up,
+                f"{company} · Paketversion {package.version}",
+                f"Erstellt mit Lazy Accountant · GitHub: {PROJECT_URL}",
+            ),
+        )
+    )
+    # Already queued parts without the HTML marker were sized before branding existed.
+    html = part.get("html", False)
+    options = {}
+    if html:
+        inline_images = {context["product_icon_cid"]: product_icon()}
+        if mailbox.logo_png:
+            inline_images[context["company_logo_cid"]] = base64.b64decode(mailbox.logo_png)
+        options["inline_images"] = inline_images
+    message_class = PackageEmail if html else EmailMessage
+    msg = message_class(
         subject,
         body,
-        mailbox.sender,
+        str(Address(display_name=company, addr_spec=mailbox.sender)),
         dispatch.recipients,
         reply_to=[mailbox.reply_to] if mailbox.reply_to else None,
         headers={"Message-ID": message_id},
+        **options,
     )
-    part_bytes = storage.path(part["path"]).read_bytes()
+    if part_bytes is None:
+        part_bytes = storage.path(part["path"]).read_bytes()
     if storage.checksum(part_bytes) != part["sha256"] or len(part_bytes) != part["bytes"]:
         raise DomainError("Vorbereiteter Mailteil hat eine abweichende Prüfsumme.", 409)
     msg.attach(
@@ -460,11 +552,24 @@ def make_message(dispatch, mailbox, part, manifest, message_id):
         json.dumps(manifest, ensure_ascii=False, indent=2).encode(),
         "application/json",
     )
+    if html:
+        msg.attach_alternative(render_to_string("accounting/package_email.html", context), "text/html")
     return msg
 
 
-def prepare_dispatch(dispatch, mailbox):
-    data = package_bytes(dispatch.package)
+def dispatch_manifest(dispatch, parts):
+    return {
+        "package_id": str(dispatch.package_id),
+        "package_sha256": dispatch.package.sha256,
+        "parts": public_parts(parts),
+        "documents": [
+            {"id": d["id"], "file": d["archive_path"], "sha256": d["sha256"]}
+            for d in dispatch.package.snapshot["documents"]
+        ],
+    }
+
+
+def sized_parts(dispatch, mailbox, data, *, html):
     # Leave room for MIME encoding, headers and the complete multipart manifest.
     chunk_size = (
         len(data)
@@ -474,38 +579,48 @@ def prepare_dispatch(dispatch, mailbox):
     while True:
         total = math.ceil(len(data) / chunk_size) or 1
         if total > 1000:
-            raise DomainError("Paket benötigt zu viele Mailteile. Größenlimit erhöhen.")
+            return None
         parts = []
         for n in range(total):
             chunk = data[n * chunk_size : (n + 1) * chunk_size]
             filename = "paket.zip" if total == 1 else f"paket.zip.part{n + 1:04d}"
             relative = f"_dispatches/{dispatch.id}/{chunk_size}-{filename}"
-            storage.atomic_write(relative, chunk)
             parts.append(
                 {
                     "number": n + 1,
                     "total": total,
                     "filename": filename,
                     "path": relative,
+                    "html": html,
                     "sha256": storage.checksum(chunk),
                     "bytes": len(chunk),
                 }
             )
-        manifest = {
-            "package_id": str(dispatch.package_id),
-            "package_sha256": dispatch.package.sha256,
-            "parts": [{k: v for k, v in p.items() if k != "path"} for p in parts],
-            "documents": [
-                {"id": d["id"], "file": d["archive_path"], "sha256": d["sha256"]}
-                for d in dispatch.package.snapshot["documents"]
-            ],
-        }
-        messages = [make_message(dispatch, mailbox, p, manifest, make_msgid()) for p in parts]
+        manifest = dispatch_manifest(dispatch, parts)
+        messages = (
+            make_message(
+                dispatch, mailbox, part, manifest, make_msgid(), part_bytes=data[offset : offset + chunk_size]
+            )
+            for part, offset in zip(parts, range(0, len(data) or 1, chunk_size), strict=True)
+        )
         if all(len(m.message(policy=policy.SMTP).as_bytes()) <= mailbox.max_message_bytes for m in messages):
-            break
+            return parts, chunk_size
         chunk_size = int(chunk_size * 0.75)
         if chunk_size < 128:
-            raise DomainError("Mailgrößenlimit zu klein für Inhaltsliste und Kopfzeilen.")
+            return None
+
+
+def prepare_dispatch(dispatch, mailbox):
+    data = package_bytes(dispatch.package)
+    sized = sized_parts(dispatch, mailbox, data, html=True) or sized_parts(
+        dispatch, mailbox, data, html=False
+    )
+    if sized is None:
+        raise DomainError("Mailgrößenlimit zu klein für Paket, Inhaltsliste und Kopfzeilen.")
+    parts, chunk_size = sized
+    for part in parts:
+        start = (part["number"] - 1) * chunk_size
+        storage.atomic_write(part["path"], data[start : start + chunk_size])
     dispatch.parts = parts
     dispatch.save(update_fields=["parts"])
     for part in parts:
@@ -521,15 +636,7 @@ def send_dispatch(job):
     require_package_safe(dispatch.package)
     Actor(job.actor_id).require(dispatch.package.company_id, "send")
     mailbox = Mailbox.objects.get(company_id=dispatch.package.company_id)
-    manifest = {
-        "package_id": str(dispatch.package_id),
-        "package_sha256": dispatch.package.sha256,
-        "parts": [{k: v for k, v in p.items() if k != "path"} for p in dispatch.parts],
-        "documents": [
-            {"id": d["id"], "file": d["archive_path"], "sha256": d["sha256"]}
-            for d in dispatch.package.snapshot["documents"]
-        ],
-    }
+    manifest = dispatch_manifest(dispatch, dispatch.parts)
     for part in dispatch.parts:
         require_package_safe(dispatch.package)
         with transaction.atomic():

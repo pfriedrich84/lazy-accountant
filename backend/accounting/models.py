@@ -85,6 +85,7 @@ class Mailbox(models.Model):
     )
     sender = models.EmailField(blank=True)
     reply_to = models.EmailField(blank=True)
+    logo_png = models.TextField(blank=True, editable=False)  # normalized base64 PNG for package mail
     max_message_bytes = models.PositiveIntegerField(default=18 * 1024 * 1024)
     subject_template = models.CharField(
         max_length=200, default="Unterlagen {company} – {period} – Paket {version}"
