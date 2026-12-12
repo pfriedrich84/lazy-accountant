@@ -491,10 +491,18 @@ def make_message(dispatch, mailbox, part, manifest, message_id, *, part_bytes=No
             f"SHA256 des vollständigen ZIP: {package.sha256}"
         )
     follow_up = "Bei Rückfragen kannst du direkt auf diese E-Mail antworten."
+    words = company.split()
+    first_word = words[0]
+    initials = (
+        first_word
+        if 2 <= len(first_word) <= 3 and first_word.isupper()
+        else "".join(word[0].upper() for word in words[:2])
+    )
     context = {
         "company": company,
-        "initials": "".join(word[0].upper() for word in company.split()[:2]),
+        "initials": initials,
         "title": title,
+        "period": period,
         "intro": intro,
         "notes": notes if mailbox.body_template == DEFAULT_BODY else "",
         "filename": part["filename"],
