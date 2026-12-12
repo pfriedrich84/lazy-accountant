@@ -371,6 +371,10 @@ function MailEditor({
   const [form, setForm] = useState(config);
   const [imapPassword, setImapPassword] = useState<string | null>(null);
   const [smtpPassword, setSmtpPassword] = useState<string | null>(null);
+  const [logoUpload, setLogoUpload] = useState<string | null>(null);
+  const [logoFilename, setLogoFilename] = useState("");
+  const [logoError, setLogoError] = useState("");
+  const [logoReading, setLogoReading] = useState(false);
   const [notice, setNotice] = useState(false);
   const save = useMutation({
     mutationFn: () =>
@@ -380,12 +384,16 @@ function MailEditor({
           ...Object.fromEntries(mailKeys.map((k) => [k, form[k]])),
           imap_password: imapPassword,
           smtp_password: smtpPassword,
+          logo_upload: logoUpload,
         }),
       }),
     onSuccess: () => {
       setNotice(true);
       setImapPassword(null);
       setSmtpPassword(null);
+      setLogoUpload(null);
+      setLogoFilename("");
+      setLogoError("");
       void cache.invalidateQueries({ queryKey: ["mail", companyId] });
     },
   });
@@ -531,6 +539,46 @@ function MailEditor({
             />
             {field("sender", "Absenderadresse", "email")}
             {field("reply_to", "Antwortadresse", "email")}
+            <Stack spacing={1} sx={{ alignItems: "flex-start" }}>
+              <Typography variant="body2" id="smtp-logo-label">Firmenlogo für Paket-E-Mails</Typography>
+              <input
+                aria-labelledby="smtp-logo-label"
+                type="file"
+                accept="image/png,image/jpeg"
+                disabled={logoReading || save.isPending}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setLogoError("");
+                  if (file.size > 256 * 1024 || !["image/png", "image/jpeg"].includes(file.type)) {
+                    setLogoError("Bitte ein PNG oder JPEG mit maximal 256 KiB auswählen.");
+                    return;
+                  }
+                  setLogoReading(true);
+                  try {
+                    const bytes = new Uint8Array(await file.arrayBuffer());
+                    setLogoUpload(btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")));
+                    setLogoFilename(file.name);
+                  } catch {
+                    setLogoError("Die Logodatei konnte nicht gelesen werden.");
+                  } finally {
+                    setLogoReading(false);
+                  }
+                }}
+              />
+              <Typography variant="caption">
+                {logoFilename || (logoUpload === "" ? "Entfernen beim Speichern" : config.logo_set ? "Logo hinterlegt" : "Ohne Logo werden die Firmeninitialen angezeigt.")}
+              </Typography>
+              {logoError && <Alert severity="error">{logoError}</Alert>}
+              {Boolean(config.logo_set || logoFilename) && logoUpload !== "" && (
+                <Button size="small" disabled={logoReading || save.isPending} onClick={() => {
+                  setLogoUpload(config.logo_set ? "" : null);
+                  setLogoFilename("");
+                  setLogoError("");
+                }}>Logo entfernen</Button>
+              )}
+            </Stack>
             {field(
               "max_message_bytes",
               "Maximale Nachrichtengröße in Bytes",
@@ -565,7 +613,7 @@ function MailEditor({
       >
         <Button
           variant="contained"
-          disabled={save.isPending}
+          disabled={save.isPending || logoReading}
           onClick={() => save.mutate()}
         >
           Mail-Einstellungen speichern

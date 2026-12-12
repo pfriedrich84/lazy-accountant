@@ -1,3 +1,4 @@
+import base64
 import io
 import smtplib
 import zipfile
@@ -9,6 +10,7 @@ import pytest
 from django.core import mail as django_mail
 from django.utils import timezone
 from openpyxl import load_workbook
+from PIL import Image, PngImagePlugin
 
 from accounting import jobs, mail, packages, services, storage
 from accounting.auth import DomainError
@@ -264,7 +266,19 @@ def test_smtp_acceptance_and_explicit_resend(user, actor, companies):
     dispatch = Dispatch.objects.get(id=d["id"])
     assert dispatch.status == "accepted"
     assert len(django_mail.outbox) >= 1
-    attachments = django_mail.outbox[-1].attachments
+    sent = django_mail.outbox[-1]
+    mime = sent.message()
+    assert mime["From"].addresses[0].display_name == "Beispiel GmbH"
+    assert "Oktober 2026" in sent.subject and "[1/1]" not in sent.subject
+    assert "Offene Punkte" not in sent.body
+    assert mail.PROJECT_URL in mime.get_body(preferencelist=("plain",)).get_content()
+    html = mime.get_body(preferencelist=("html",)).get_content()
+    assert mail.PROJECT_URL in html and "Erstellt mit" in html and "cid:lazy-accountant." in html
+    assert "cid:company-logo." not in html
+    related = next(part for part in mime.walk() if part.get_content_type() == "multipart/related")
+    icon = list(related.iter_parts())[1]
+    assert icon["Content-ID"].startswith("<lazy-accountant.") and icon.get_content_type() == "image/png"
+    attachments = sent.attachments
     assert attachments[0].filename == "paket.zip"
     assert attachments[0].content == packages.package_bytes(Package.objects.get(id=p["id"]))
     count = len(django_mail.outbox)
@@ -307,9 +321,10 @@ def test_worker_restart_marks_sending_unknown(user, actor, companies):
     assert Job.objects.get(id=job.id).status == "interrupted"
 
 
-def test_multipart_roundtrip_and_message_size(user, actor, companies):
+@pytest.mark.parametrize("limit, branded", [(14_000, False), (20_000, True)])
+def test_multipart_roundtrip_and_message_size(user, actor, companies, limit, branded):
     p, mailbox = create_ready_package(user, actor, companies[0])
-    mailbox.max_message_bytes = 14_000
+    mailbox.max_message_bytes = limit
     mailbox.save()
     d = mail.queue_dispatch(actor, p["id"], "multipart")
     dispatch = Dispatch.objects.get(id=d["id"])
@@ -317,9 +332,54 @@ def test_multipart_roundtrip_and_message_size(user, actor, companies):
     reconstructed = b"".join(storage.path(part["path"]).read_bytes() for part in dispatch.parts)
     assert storage.checksum(reconstructed) == p["sha256"]
     jobs.run_job(Job.objects.get(kind="dispatch").id)
-    for message in django_mail.outbox:
-        assert len(message.message().as_bytes()) <= mailbox.max_message_bytes
+    for number, message in enumerate(django_mail.outbox, start=1):
+        mime = message.message()
+        assert len(mime.as_bytes()) <= mailbox.max_message_bytes
+        assert f"Teil {number} von {len(dispatch.parts)}" in message.subject
+        html = mime.get_body(preferencelist=("html",))
+        if branded:
+            assert p["sha256"] in html.get_content()
+        else:
+            assert html is None
+        assert p["sha256"] in message.body
         assert any(a.filename == "Gesamtinhaltsliste.json" for a in message.attachments)
+
+
+def test_company_logo_and_custom_copy_are_safe(user, actor, companies):
+    company, other = companies
+    package, _ = create_ready_package(user, actor, company)
+    original = io.BytesIO()
+    png_metadata = PngImagePlugin.PngInfo()
+    png_metadata.add_text("comment", "do not preserve")
+    Image.new("RGB", (256, 96), "green").save(original, format="PNG", pnginfo=png_metadata)
+    upload = base64.b64encode(original.getvalue()).decode()
+    response = mail.mail_config(
+        actor,
+        company.id,
+        {
+            "logo_upload": upload,
+            "subject_template": "Individuell: {period}",
+            "body_template": "Eigener Text\n<img src='https://invalid.example/pixel'>",
+        },
+    )
+    assert response["logo_set"] and "logo_png" not in response and "logo_upload" not in response
+    assert not mail.mail_config(actor, other.id)["logo_set"]
+    with pytest.raises(DomainError, match="Firmenlogo"):
+        mail.mail_config(actor, company.id, {"logo_upload": "data:image/svg+xml;base64,AAAA"})
+    assert mail.mail_config(actor, company.id, {"logo_upload": None})["logo_set"]
+
+    mail.queue_dispatch(actor, package["id"], "logo")
+    jobs.run_job(Job.objects.get(kind="dispatch").id)
+    sent = django_mail.outbox[-1]
+    assert sent.subject == "Individuell: 2026-10"
+    mime = sent.message()
+    html = mime.get_body(preferencelist=("html",)).get_content()
+    assert "Eigener Text" in html and "&lt;img src=" in html and "<img src='https://" not in html
+    logo = next(part for part in mime.walk() if str(part["Content-ID"]).startswith("<company-logo."))
+    assert f"cid:{logo['Content-ID'].strip('<>')}" in html
+    with Image.open(io.BytesIO(logo.get_content())) as image:
+        assert image.size == (144, 54) and not image.info
+    assert not mail.mail_config(actor, company.id, {"logo_upload": ""})["logo_set"]
 
 
 def test_mail_passwords_never_returned(actor, companies):
